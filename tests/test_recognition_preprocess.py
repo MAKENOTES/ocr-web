@@ -6,6 +6,7 @@ import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 from recognition import evaluate_val
+from recognition.config import IMG_HEIGHT
 from recognition.components.dataset import (
     CNN_RIGHT_CONTEXT,
     InferenceDataset,
@@ -301,7 +302,9 @@ def test_evaluation_dataset_uses_same_no_crop_rgb_preprocess(tmp_path):
     image_tensor, returned_path = dataset[0]
 
     assert returned_path == str(image_path)
-    assert image_tensor.shape == (3, 48, 108)
+    # 默认评估高度跟随 recognition.config.IMG_HEIGHT；本用例原图 180×80 等比缩放到目标高度。
+    expected_width = round(180 * IMG_HEIGHT / 80)
+    assert image_tensor.shape == (3, IMG_HEIGHT, expected_width)
 
 
 def test_checkpoint_channel_detection_supports_old_grayscale_and_new_rgb_weights():

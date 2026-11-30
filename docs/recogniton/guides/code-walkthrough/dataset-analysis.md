@@ -29,7 +29,7 @@ images, labels_or_paths, img_widths = next(iter(dataloader))
 
 | 返回值 | 形状 / 类型 | 用途 |
 | --- | --- | --- |
-| `images` | 常规运行时为 CPU `float32 [B, C_img, H, W_batch]` | 补齐后的图片；主链路 `C_img=3`、`H=48`（可配 32） |
+| `images` | 常规运行时为 CPU `float32 [B, C_img, H, W_batch]` | 补齐后的图片；主链路 `C_img=3`、`H=32`（可配 48） |
 | `labels_or_paths` | 长度为 `B` 的字符串元组 | 训练/验证时是标签，推理时是图片路径 |
 | `img_widths` | CPU `int32 [B]` | 每张图在 collate 补边前的像素宽度 |
 
@@ -183,8 +183,8 @@ resized_width = max(1, round(原图宽 × target_height / 原图高))
 ```
 
 随后用 LANCZOS 插值将**整张图**缩放到该宽度和目标高度。主链路目标高度取自
-`recognition/config.py` 的 `IMG_HEIGHT`（当前 `48`，可改为 `32`）；CRNN 只接受
-`32` 或 `48`，推理时按 checkpoint 结构自动匹配。
+`recognition/config.py` 的 `IMG_HEIGHT`（当前 `32`，可改为 `48`）；CRNN 只接受
+`32` 或 `48`，推理时按 checkpoint 结构自动匹配。下表以 48 高为例：
 
 | 原图宽 × 高 | 目标高度 | 最大宽度 | 缩放与补边后的宽 × 高 |
 | --- | --- | --- | --- |
@@ -256,7 +256,7 @@ collate 后记录的 `img_widths` 是 `72`，不是 `12`，更不是原图宽 `1
 | 右侧至少 `40` 像素保护区 | collate 阶段 | 否 | 稳定 CNN 有效位置看到的右侧背景 |
 | 按 batch 最长图补齐，并对齐到 `8` 的倍数 | collate 阶段 | 否 | 让所有图片组成同形状张量 |
 
-假设两张图处理后分别为 `[3, 48, 64]` 和 `[3, 48, 100]`：
+假设两张图处理后分别为 `[3, 32, 64]` 和 `[3, 32, 100]`：
 
 ```text
 img_widths = [64, 100]
@@ -266,7 +266,7 @@ img_widths = [64, 100]
 第一张：[有效图片 64 px ][右侧背景 80 px]
 第二张：[有效图片 100 px              ][右侧背景 44 px]
 
-images.shape = [2, 3, 48, 144]
+images.shape = [2, 3, 32, 144]
 ```
 
 实现不会为“保护区”和“额外 batch padding”分别开辟张量；它们都是右侧连续的背景区域。代码保证即便是最长图，右侧也至少留有 `CNN_RIGHT_CONTEXT=40` 像素。
@@ -277,7 +277,7 @@ images.shape = [2, 3, 48, 144]
 flowchart LR
     A["短图宽 64"] --> C["collate"]
     B["长图宽 100"] --> C
-    C --> X["images：2 × 3 × 48 × 144"]
+    C --> X["images：2 × 3 × 32 × 144"]
     C --> W["img_widths：64、100"]
     X --> CNN["CNN：总时间步 36"]
     W --> LEN["有效时间步：16、25"]
@@ -335,7 +335,7 @@ with TemporaryDirectory() as temp_dir:
 
     loader = create_dataloader(
         annotation_path=annotation_path,
-        img_height=48,
+        img_height=32,
         img_width=2700,
         num_channels=3,
         batch_size=2,
@@ -344,9 +344,9 @@ with TemporaryDirectory() as temp_dir:
     )
     images, labels, img_widths = next(iter(loader))
 
-    assert images.shape == (2, 3, 48, 192)
-    assert labels == ("你好", "你 A")
-    assert img_widths.tolist() == [96, 150]
+    assert images.shape == (2, 3, 32, 144)
+    assert labels == ["你好", "你 A"]
+    assert img_widths.tolist() == [64, 100]
     print(images.shape, labels, img_widths.tolist())
 ```
 

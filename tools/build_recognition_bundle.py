@@ -143,13 +143,13 @@ runtime 内部全部使用相对导入，不引用仓库其他文件。
 
 ```bash
 python example.py /path/to/image_or_dir
-python -m recognition.runtime --model_path models/model.onnx --keys_path keys.txt --image_path /path/to/images
+python -m recognition.runtime --model_path models/your_model.onnx --keys_path keys.txt --image_path /path/to/images
 ```
 
 ```python
 from recognition.runtime import RecognitionEngine, collect_image_paths
 
-engine = RecognitionEngine("models/model.onnx", "keys.txt", backend="auto", num_threads=1)
+engine = RecognitionEngine("models/your_model.onnx", "keys.txt", backend="auto", num_threads=1)
 for result in engine.recognize(collect_image_paths("/path/to/images"), batch_size=8):
     print(result.path, result.text)
 ```
@@ -320,6 +320,7 @@ def build_bundle(model_path, keys_path, output_dir, *, force: bool = False,
         "model": {
             "file": model_relative,
             "sha256": _sha256(model_path),
+            "img_height": metadata.get("img_height"),
             "num_layers": metadata.get("num_layers"),
             "num_channels": metadata.get("num_channels"),
             "keys_sha256": metadata.get("keys_sha256"),

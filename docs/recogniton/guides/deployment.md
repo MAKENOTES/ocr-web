@@ -50,7 +50,7 @@
 ```text
 dist/recognition_runtime/
 ├── recognition/            # 自包含 runtime 包：预处理、数据集、模型、解码与后端
-├── models/model.onnx       # 构建时拷贝的模型
+├── models/your_model.onnx  # 构建时拷贝的模型，文件名沿用构建输入
 ├── keys.txt                # 与模型配套的字典
 ├── requirements.txt        # numpy、pillow、opencv-python-headless、torch、torchvision
 ├── requirements-onnx.txt   # 基础依赖 + onnxruntime
@@ -67,7 +67,8 @@ dist/recognition_runtime/
 不需要仓库其余代码。
 
 `manifest.json` 记录 `format_version`、构建时间、git commit、模型和字典的 SHA256，
-以及 ONNX 导出元数据中的 `num_layers`、`num_channels`、`keys_sha256` 和 `output_type`。
+以及 ONNX 导出元数据中的 `img_height`、`num_layers`、`num_channels`、`keys_sha256`
+和 `output_type`。
 OpenVINO IR 的 `.bin` 与 ONNX 外部数据 `.data` 会随模型一起复制。
 部署方可用模型、字典哈希核对现场文件；ONNX 后端启动时还会按 `keys_sha256` 校验字典，
 防止类别顺序不一致造成静默错字。
@@ -94,7 +95,7 @@ Python API：
 from recognition.runtime import RecognitionEngine, collect_image_paths
 
 engine = RecognitionEngine(
-    model_path="models/model.onnx",
+    model_path="models/your_model.onnx",
     keys_path="keys.txt",
     backend="auto",     # auto | onnx | openvino | pytorch
     num_threads=1,
@@ -117,7 +118,7 @@ print(report.infer_ms, report.wall_seconds)
 ```bash
 python example.py /path/to/image_or_dir
 python -m recognition.runtime \
-  --model_path models/model.onnx \
+  --model_path models/your_model.onnx \
   --keys_path keys.txt \
   --image_path /path/to/images \
   --batch_size 8

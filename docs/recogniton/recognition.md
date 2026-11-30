@@ -6,7 +6,7 @@
 
 Recognition 接收 detection 输出的单个文字框，输出 Unicode 文本。支持彩色/深浅背景、PNG 和动态宽度处理。
 
-当前基线为 MobileNet 风格 CNN + 2 层双向 GRU（`CRNN(num_layers=2)`，层间 dropout 0.15） + CTC head。输入高度由 `recognition/config.py` 的 `IMG_HEIGHT` 统一配置，当前支持 48（含 block4）和 32（无 block4）两种结构；宽度通常按比例缩放并在 batch 内动态 padding，超过调用方宽度上限时会横向压缩。推理按 checkpoint 是否含 `cnn.block4` 自动匹配高度，不需要另改配置。
+当前基线为 MobileNet 风格 CNN + 2 层双向 GRU（`CRNN(num_layers=2)`，层间 dropout 0.15） + CTC head。输入高度由 `recognition/config.py` 的 `IMG_HEIGHT` 统一配置，当前为 32（无 block4），同时支持 48（含 block4）；宽度通常按比例缩放并在 batch 内动态 padding，超过调用方宽度上限时会横向压缩。推理按 checkpoint 是否含 `cnn.block4` 自动匹配高度，不需要另改配置。
 操作见[包入口](../../recognition/README.md)、[运行说明](guides/running.md)和[数据工具](guides/data-tools.md)，术语见[术语表](../terminology.md)。
 
 ## 数据与预处理
@@ -158,7 +158,7 @@ Pillow 全局允许截断图片加载；采样器预扫描失败暂记宽高比 
 训练按原图宽高比排序组 batch，再打乱 batch 顺序；不是先完成增强再分桶。
 缩放宽度为 `round(原宽 × IMG_HEIGHT / 原高)`，训练和训练期验证上限是
 `recognition/config.py` 的 `IMG_WIDTH`（当前 2700），超过上限直接横向压缩至上限。
-窄图居中补背景到 1.5 倍输入高度（48 高为 72 px），补后的宽度计入 `img_widths`。
+窄图居中补背景到 1.5 倍输入高度（32 高为 48 px，48 高为 72 px），补后的宽度计入 `img_widths`。
 包内独立评估和推理默认不设宽度上限，见[运行边界](guides/running.md#当前默认配置与评估边界)。
 
 ## 模型与张量契约

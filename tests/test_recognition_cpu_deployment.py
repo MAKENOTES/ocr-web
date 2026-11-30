@@ -21,7 +21,8 @@ def test_calibration_matches_inference_on_transparent_long_and_dark_images(tmp_p
     Image.new('RGBA', (510, 32), (0, 0, 0, 0)).save(tmp_path / 'alpha.png')
     Image.new('RGB', (7, 32), (15, 20, 25)).save(tmp_path / 'dark.png')
     Image.new('RGB', (700, 32), (240, 235, 230)).save(tmp_path / 'long.png')
-    calibration = CRNNCalibrationDataset(tmp_path, num_channels=channels)
+    # 本用例显式覆盖 48 高；校准集必须和推理集传同一高度，不能依赖全局默认值。
+    calibration = CRNNCalibrationDataset(tmp_path, img_height=48, num_channels=channels)
     reference = InferenceDataset(calibration.image_paths, 48, channels)
     for i in range(len(reference)):
         expected_images, _, expected_widths = dynamic_padding_collate_fn([reference[i]])
@@ -30,7 +31,7 @@ def test_calibration_matches_inference_on_transparent_long_and_dark_images(tmp_p
         assert width == expected_widths[0].item()
         assert image.shape[-1] >= width + CNN_RIGHT_CONTEXT
     assert calibration[2][1] == 1050  # 禁止旧校准逻辑把长图压缩到 256。
-    loader = create_calibration_dataloader(tmp_path, num_channels=channels)
+    loader = create_calibration_dataloader(tmp_path, img_height=48, num_channels=channels)
     feeds = transform_calibration(next(iter(loader)))
     assert feeds['input'].shape[:3] == (1, channels, 48)
     assert feeds['img_widths'].shape == (1,)

@@ -45,6 +45,7 @@ def test_bundle_layout_manifest_and_overwrite_guard(tmp_path, tiny_recognition_m
     assert on_disk == manifest
     assert _sha256(output / manifest["model"]["file"]) == manifest["model"]["sha256"]
     assert _sha256(output / "keys.txt") == manifest["keys"]["sha256"]
+    assert manifest["model"]["img_height"] == "48"
     assert manifest["model"]["num_layers"] == "2"
     assert manifest["model"]["num_channels"] == "3"
     assert manifest["keys"]["num_classes"] == 7

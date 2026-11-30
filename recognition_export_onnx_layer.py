@@ -172,7 +172,7 @@ class OnnxExportWrapper(torch.nn.Module):
     def forward(self, input: torch.Tensor, img_widths: torch.Tensor) -> torch.Tensor:
         """
         Args:
-            input:      [B, C, 48, W] 图像张量（含 padding）
+            input:      [B, C, 32/48, W] 图像张量（含 padding），高度由权重结构决定
             img_widths: [B] 每张图片 padding 前的真实像素宽度 (int32/int64)
         Returns:
             output:     [SeqLen, B, NumClasses] log_probs 或 logits
@@ -473,7 +473,11 @@ def export_onnx(model_path: str, output_path: str, keys_path: str,
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="导出动态宽度、长度感知的多层 CRNN ONNX")
-    parser.add_argument("--model_path", default="recognition/checkpoints/ocr_exp_1795345601975159448/best_cer_0.002199_epoch_475.pth")
+    # 当前基线为 32 高权重；导出器按权重的 block4 结构自动识别 32/48。
+    parser.add_argument(
+        "--model_path",
+        default="recognition/checkpoints/ocr_exp_1795685547005846976/best_cer_0.002931_epoch_454.pth",
+    )
     parser.add_argument("--output_path", default="best_recognition_layer.onnx",
                         help="默认不覆盖 recognition_export_onnx.py 的单层导出产物")
     parser.add_argument("--keys_path", default="recognition/keys.txt")

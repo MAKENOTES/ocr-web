@@ -3,8 +3,8 @@
 本文介绍文字识别包的用途、工程目录和常用操作，并提供架构、工具、新手导读及历史文档索引。
 
 本包将完整 detection 文字框识别为 Unicode 文本。当前模型为 Mobile 风格 CNN、
-2 层双向 GRU 和 CTC，默认输入 RGB、高度 48 像素；输入高度可在
-[`config.py`](config.py) 的 `IMG_HEIGHT` 改为 32（模型自动去掉 block4），
+2 层双向 GRU 和 CTC，默认输入 RGB、高度 32 像素；输入高度可在
+[`config.py`](config.py) 的 `IMG_HEIGHT` 改为 48（模型自动增加 block4），
 推理会按 checkpoint 结构自动匹配，不需要再改其他入口。
 
 ## 工程目录层级
