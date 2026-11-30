@@ -9,7 +9,6 @@ from pathlib import Path
 
 from torch.utils.data import DataLoader
 
-from .backends import IMG_HEIGHT
 from .dataset import InferenceDataset, dynamic_padding_collate_fn
 
 # 支持的图片扩展名；目录扫描时会同时匹配小写和大写形式。
@@ -32,12 +31,15 @@ def collect_image_paths(image_path: str | os.PathLike) -> list[str]:
     raise FileNotFoundError(f"未找到图像文件: {image_path}")
 
 
-def build_inference_loader(image_paths: list[str], num_channels: int, batch_size: int,
-                           num_workers: int) -> DataLoader:
-    """构建不打乱顺序的推理 DataLoader，返回 (图片, 路径, 真实宽度)。"""
+def build_inference_loader(image_paths: list[str], num_channels: int, img_height: int,
+                           batch_size: int, num_workers: int) -> DataLoader:
+    """构建不打乱顺序的推理 DataLoader，返回 (图片, 路径, 真实宽度)。
+
+    img_height 必须来自后端识别到的模型高度（32 或 48），保证缩放与权重结构一致。
+    """
     dataset = InferenceDataset(
         image_paths=image_paths,
-        img_height=IMG_HEIGHT,
+        img_height=img_height,
         num_channels=num_channels,
     )
     return DataLoader(

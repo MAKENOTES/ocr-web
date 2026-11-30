@@ -8,9 +8,10 @@
 
 ## 1. 构建产物
 
-`recognition/runtime/` 是单向生成的部署快照：预处理、推理数据集、模型、解码和检查点工具
-来自 `components/`、`models/`、`utils/`，由同步脚本复制并把导入改写为相对路径；只有
-`engine.py`、`backends.py`、`cli.py`、`loader.py` 是手写。修改源文件后先同步：
+`recognition/runtime/` 是单向生成的部署快照：输入契约（`config.py`）、预处理、推理数据集、
+模型、解码和检查点工具来自 `config.py`、`components/`、`models/`、`utils/`，由同步脚本
+复制并把导入改写为相对路径；只有 `engine.py`、`backends.py`、`cli.py`、`loader.py`
+是手写。修改源文件后先同步：
 
 ```bash
 .venv/bin/python tools/sync_recognition_runtime.py          # 重新生成 runtime

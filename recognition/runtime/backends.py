@@ -1,7 +1,8 @@
 """识别推理后端：ONNX Runtime、OpenVINO 和 PyTorch。
 
-所有后端接收 [B,C,48,W] 图片张量与每张图片的真实宽度 img_widths，输出统一为
-[T,B,类别数]。归一化函数兼容导出模型可能使用的 [B,T,C] 布局。
+所有后端接收 [B,C,H,W] 图片张量与每张图片的真实宽度 img_widths，输出统一为
+[T,B,类别数]；H 由权重或导出元数据决定（32 或 48）。归一化函数兼容导出模型
+可能使用的 [B,T,C] 布局。
 """
 
 import hashlib
@@ -10,10 +11,15 @@ import os
 import numpy as np
 import torch
 
-from .checkpoint import extract_state_dict, infer_num_channels, infer_num_layers
+from .checkpoint import (
+    extract_state_dict,
+    infer_img_height,
+    infer_num_channels,
+    infer_num_layers,
+)
 from .converter import LabelConverter
 from .dataset import CNN_RIGHT_CONTEXT
-# 识别模型固定输入高度（像素）直接取自模型定义，避免训练、导出和推理各写一份。
+# 模型定义提供默认高度和 GRU 层数；具体输入高度优先取自 checkpoint 或 ONNX 元数据。
 from .model import DEFAULT_NUM_LAYERS, IMG_HEIGHT
 
 # 无法从模型输入或权重推断通道数时使用的 RGB 通道数。
@@ -23,6 +29,33 @@ WARMUP_IMAGE_WIDTH = 256
 
 # 扩展名到默认后端的映射；未列出的扩展名按 PyTorch checkpoint 处理。
 DEFAULT_BACKEND_BY_SUFFIX = {".onnx": "onnx", ".xml": "openvino"}
+
+
+def _static_input_height(image_input) -> int | None:
+    """返回静态导出的图片高度；动态高度时返回 None（形状维度不是整数）。"""
+    shape = getattr(image_input, "shape", ())
+    if len(shape) != 4:
+        return None
+    height = shape[2]
+    return height if isinstance(height, int) else None
+
+
+def _openvino_property(model, name: str) -> str:
+    """读取导出时写入的模型属性；OpenVINO 把 ONNX metadata 放在 rt_info.framework。
+
+    没有 metadata 的 IR 不创建 framework 节点；必须先确认键存在，直接索引缺失
+    键在部分 OpenVINO 版本会触发原生层崩溃而不是抛出 Python 异常。
+    """
+    try:
+        runtime_info = model.get_rt_info()
+        if "framework" not in runtime_info:
+            return ""
+        framework = runtime_info["framework"]
+        if not isinstance(framework, dict) or name not in framework:
+            return ""
+        return str(framework[name].value)
+    except Exception:
+        return ""
 
 
 def normalize_output_to_tbc(output: np.ndarray, batch_size: int) -> np.ndarray:
@@ -75,8 +108,16 @@ class ONNXBackend:
         else:
             print("  ⚠ ONNX 模型不包含 img_widths 输入 (旧版导出，batch>1 可能不准)")
 
-        # 层数来自导出时写入的元数据；缺省说明是未记录层数的旧产物。
+        # 高度优先取导出元数据；固定画布导出再读静态输入形状，动态高度旧产物用默认值。
         metadata = self.session.get_modelmeta().custom_metadata_map
+        declared_height = metadata.get("img_height", "")
+        if declared_height.isdigit():
+            self.img_height = int(declared_height)
+        else:
+            self.img_height = _static_input_height(image_input) or IMG_HEIGHT
+        print(f"  ✓ ONNX 输入高度: {self.img_height} px")
+
+        # 层数来自导出时写入的元数据；缺省说明是未记录层数的旧产物。
         declared_layers = metadata.get("num_layers", "")
         if declared_layers.isdigit():
             print(f"  ✓ ONNX 模型为 {declared_layers} 层 BiGRU")
@@ -86,7 +127,7 @@ class ONNXBackend:
 
     def _warmup(self, n: int = 3):
         dummy = np.random.randn(
-            1, self.num_channels, IMG_HEIGHT, WARMUP_IMAGE_WIDTH
+            1, self.num_channels, self.img_height, WARMUP_IMAGE_WIDTH
         ).astype(np.float32)
         dummy_widths = np.array(
             [WARMUP_IMAGE_WIDTH - CNN_RIGHT_CONTEXT], dtype=np.int64
@@ -151,6 +192,18 @@ class OpenVINOBackend:
             self.num_channels = self.image_input.partial_shape[1].get_length()
         except Exception:
             self.num_channels = DEFAULT_NUM_CHANNELS
+
+        # 高度优先取 ONNX 导出属性；旧 IR 没有属性时读静态输入形状，再退回默认值。
+        declared_height = _openvino_property(model, "img_height")
+        if declared_height.isdigit():
+            self.img_height = int(declared_height)
+        else:
+            try:
+                self.img_height = self.image_input.partial_shape[2].get_length()
+            except Exception:
+                self.img_height = IMG_HEIGHT
+        print(f"  ✓ OpenVINO 输入高度: {self.img_height} px")
+
         if self.has_img_widths:
             print(
                 "  ✓ OpenVINO 模型包含长度输入 "
@@ -164,7 +217,7 @@ class OpenVINOBackend:
 
     def _warmup(self, n: int = 3):
         dummy = np.random.randn(
-            1, self.num_channels, IMG_HEIGHT, WARMUP_IMAGE_WIDTH
+            1, self.num_channels, self.img_height, WARMUP_IMAGE_WIDTH
         ).astype(np.float32)
         dummy_widths = np.array(
             [WARMUP_IMAGE_WIDTH - CNN_RIGHT_CONTEXT], dtype=np.int64
@@ -189,7 +242,7 @@ class OpenVINOBackend:
 
 
 class PyTorchBackend:
-    """PyTorch checkpoint 后端：按权重实际层数与通道数构建模型。"""
+    """PyTorch checkpoint 后端：按权重实际高度、层数与通道数构建模型。"""
 
     backend_name = "pytorch"
 
@@ -203,16 +256,20 @@ class PyTorchBackend:
         checkpoint = torch.load(model_path, map_location="cpu")
         state_dict = extract_state_dict(checkpoint)
         self.num_channels = infer_num_channels(state_dict, default=DEFAULT_NUM_CHANNELS)
+        self.img_height = infer_img_height(state_dict, default=IMG_HEIGHT)
         num_layers = infer_num_layers(state_dict, default=DEFAULT_NUM_LAYERS)
         self.model = CRNN(
-            img_height=IMG_HEIGHT,
+            img_height=self.img_height,
             nc=self.num_channels,
             n_class=converter.num_classes,
             num_layers=num_layers,
         )
         self.model.load_state_dict(state_dict)
         self.model.eval()
-        print(f"  ✓ PyTorch 后端加载完成 (BiGRU {num_layers} 层)")
+        print(
+            f"  ✓ PyTorch 后端加载完成 "
+            f"(输入高度 {self.img_height} px, BiGRU {num_layers} 层)"
+        )
 
     def infer(self, images: torch.Tensor, img_widths: torch.Tensor):
         with torch.inference_mode():

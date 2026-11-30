@@ -3,7 +3,9 @@
 本文介绍文字识别包的用途、工程目录和常用操作，并提供架构、工具、新手导读及历史文档索引。
 
 本包将完整 detection 文字框识别为 Unicode 文本。当前模型为 Mobile 风格 CNN、
-2 层双向 GRU 和 CTC，默认输入 RGB、高度 48 像素。
+2 层双向 GRU 和 CTC，默认输入 RGB、高度 48 像素；输入高度可在
+[`config.py`](config.py) 的 `IMG_HEIGHT` 改为 32（模型自动去掉 block4），
+推理会按 checkpoint 结构自动匹配，不需要再改其他入口。
 
 ## 工程目录层级
 
@@ -12,8 +14,9 @@
 ```text
 recognition/
 ├── README.md                 # 包入口与文档快速索引
+├── config.py                 # 输入高度、宽度上限、窄图补边与右侧保护区
 ├── train.py                  # 训练循环、验证调度与检查点保存
-├── training_data.py          # 训练数据路径、输入尺寸与 DataLoader 构建
+├── training_data.py          # 训练数据路径与 DataLoader 构建
 ├── evaluate_val.py           # 独立标注集评估与错误报告
 ├── evaluate_robustness.py    # 几何/成像扰动下的鲁棒性验收
 ├── inference.py              # PyTorch 推理
@@ -22,7 +25,7 @@ recognition/
 │   ├── backends.py           # ONNX、OpenVINO、PyTorch 后端（手写）
 │   ├── cli.py                # python -m recognition.runtime（手写）
 │   ├── loader.py             # 图片收集与 DataLoader（手写）
-│   └── ...                   # preprocessing/dataset/model/converter/checkpoint/openvino 由同步脚本生成
+│   └── ...                   # config/preprocessing/dataset/model/converter/checkpoint/openvino 由同步脚本生成
 ├── split_dataset.py          # 初始训练集/验证集划分
 ├── keys.txt                  # 字符字典，内容与顺序绑定模型（3,032 字，不含 µ）
 ├── keys-legacy-3033.txt      # 旧 ABI 字典：含 µ，仅供 3,035 类历史权重加载
@@ -37,7 +40,7 @@ recognition/
 │   └── model_resnet50.py      # 历史模型，实际使用 ResNet34 + BiLSTM
 ├── utils/                    # 训练、推理和导出共用的模块
 │   ├── annotation.py         # Tab 标注解析与格式化，训练与数据工具共用
-│   ├── checkpoint.py         # 检查点读取与通道/层数推断
+│   ├── checkpoint.py         # 检查点读取与高度/通道/层数推断
 │   └── openvino.py           # 长度感知 GRU 的 OpenVINO 图适配
 ├── tools/                    # 数据校对、统计、清理与合成工具，不参与训练/推理/导出
 │   ├── character_stats.py    # 字符频次统计与覆盖率报告
@@ -85,8 +88,9 @@ recognition/
 .venv/bin/python recognition/inference.py
 ```
 
-训练数据路径、输入尺寸和加载参数在 `training_data.py`，训练轮数与保存策略在 `train.py`；
-评估和包内推理使用各自顶部常量，均不提供命令行参数。
+训练数据路径和加载参数在 `training_data.py`，输入高度与宽度上限在 `config.py`，
+训练轮数与保存策略在 `train.py`；评估和包内推理使用各自顶部路径常量，模型高度
+按 checkpoint 自动识别。
 根目录 [recognition_inference.py](../recognition_inference.py) 保留旧命令和默认值；
 新接入使用 `python -m recognition.runtime` 或部署产物中的 `example.py`。
 
@@ -157,6 +161,8 @@ batch>1 依赖模型包含 `img_widths` 输入和 GRU `sequence_lens`，旧模�
 - 标注为 `relative/path.png<TAB>文字`，`<TAB>` 是真实制表符；不自动去外层引号或替换标点。
 - 路径相对于每份标注文件所在目录，必须精确匹配；不猜扩展名、不用缺图替代张量。
 - 共享透明合成、局部去红章和动态补边，不二次裁剪正文。
+- 输入高度 32/48 都在 `config.py` 的 `IMG_HEIGHT` 定义；推理和导出按 checkpoint 是否含
+  `cnn.block4` 自动匹配，32 高权重不能加载到 48 高模型，反之亦然。
 - `img_widths` 不含右侧 40 像素保护区和 batch 补边；混合宽度推理必须传入真实宽度。
 - GRU 层数与 checkpoint 绑定，默认 2 层；加载旧单层权重需显式 `CRNN(num_layers=1)`。
 - 字典内容与顺序绑定权重；修改 `keys.txt` 后必须重新训练、导出并验证模型。

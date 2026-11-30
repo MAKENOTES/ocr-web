@@ -71,6 +71,8 @@ class RecognitionEngine:
             self.model_path, backend, self.keys_path, num_threads, allow_spinning
         )
         self.num_channels = self.backend.num_channels
+        # 预处理高度必须与后端模型结构一致；32/48 高权重不能共用同一缩放尺寸。
+        self.img_height = self.backend.img_height
 
     def recognize(self, image_paths: Iterable[str | os.PathLike], *, batch_size: int = 1,
                   num_workers: int = 0,
@@ -98,7 +100,7 @@ class RecognitionEngine:
         ordered_paths = [paths[index] for index in order]
 
         loader = build_inference_loader(
-            ordered_paths, self.num_channels, batch_size, num_workers
+            ordered_paths, self.num_channels, self.img_height, batch_size, num_workers
         )
         results = []
         infer_ms = 0.0

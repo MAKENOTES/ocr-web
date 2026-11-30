@@ -20,16 +20,21 @@ from recognition.components.dataset import (
     dynamic_padding_collate_fn,
 )
 from recognition.components.preprocessing import resolve_image_path
-from recognition.utils.checkpoint import extract_state_dict, infer_num_channels
+from recognition.config import IMG_HEIGHT  # noqa: F401 - 兼容旧导入，评估高度默认值
+from recognition.utils.checkpoint import (
+    extract_state_dict,
+    infer_img_height,
+    infer_num_channels,
+)
 from recognition.utils.annotation import split_annotation_fields
 
 # 配置区域
-MODEL_PATH = "recognition/checkpoints/ocr_exp_1795345601975159448/best_cer_0.002199_epoch_475.pth"  # 本次评估的 CRNN 权重，需与 KEYS_PATH 配套。
+MODEL_PATH = "recognition/checkpoints/ocr_exp_1795685547005846976/best_cer_0.002931_epoch_454.pth"  # 本次评估的 CRNN 权重，需与 KEYS_PATH 配套。
 # 该权重训练时字典含 µ(U+00B5)，使用 keys-legacy-3033.txt 才能加载 3,035 类分类头。
 # 用新 keys.txt 重训出 3,034 类权重后，改回 "recognition/keys.txt"。
 KEYS_PATH = "recognition/keys.txt"  # 权重训练时的字符字典，内容及顺序必须一致。
 # VAL_ANNOTATION = "recognition/data/train_annotation.txt"
-# VAL_ANNOTATION = "recognition/data/val_annotation.txt"  # 本次评估的 Tab 标注，图片路径相对于该文件。
+VAL_ANNOTATION = "recognition/data/val_annotation.txt"  # 本次评估的 Tab 标注，图片路径相对于该文件。
 # VAL_ANNOTATION = "recognition/data/synthesis1_annotation.txt"
 # VAL_ANNOTATION = "recognition/data/synthesis2_annotation.txt"
 # VAL_ANNOTATION = "recognition/data/synthesis3_annotation.txt"
@@ -38,12 +43,12 @@ KEYS_PATH = "recognition/keys.txt"  # 权重训练时的字符字典，内容及
 # VAL_ANNOTATION = "recognition/data/synthesis_confusable_annotation.txt"
 # VAL_ANNOTATION = "recognition/data/synthesis_degraded_annotation.txt"
 # VAL_ANNOTATION = "recognition/data/synthesis_edge_annotation.txt"
-VAL_ANNOTATION = "recognition/data/append1_annotation.txt"
+# VAL_ANNOTATION = "recognition/data/append1_annotation.txt"
 # VAL_ANNOTATION = "recognition/data/append_tmp_annotation.txt"
 
 ERROR_OUTPUT_FILE = "recognition/error_cases.txt"  # 错误案例保存文件（可设为 None）
 
-IMG_HEIGHT = 48  # 输入固定高度，单位 px；必须与权重训练时的模型高度一致。
+# IMG_HEIGHT 是 weights 未记录高度时的默认值；正常按 checkpoint 结构自动匹配。
 DEFAULT_NUM_CHANNELS = 3  # 无法从首层权重推断通道时默认使用 RGB 三通道。
 BATCH_SIZE = 64  # 每批评估图片数，末批保留。
 NUM_WORKERS = 4  # 数据加载子进程数；0 表示主进程加载。
@@ -73,18 +78,20 @@ def load_network():
     checkpoint = torch.load(MODEL_PATH, map_location=DEVICE)
     state_dict = extract_state_dict(checkpoint)
     num_channels = infer_num_channels(state_dict, default=DEFAULT_NUM_CHANNELS)
-    model = CRNN(img_height=IMG_HEIGHT, nc=num_channels, n_class=converter.num_classes).to(DEVICE)
+    img_height = infer_img_height(state_dict, default=IMG_HEIGHT)
+    model = CRNN(img_height=img_height, nc=num_channels, n_class=converter.num_classes).to(DEVICE)
     model.load_state_dict(state_dict)
 
     model.eval()
-    return model, converter, num_channels
+    return model, converter, num_channels, img_height
 
 
-def create_evaluation_dataset(image_paths, num_channels=DEFAULT_NUM_CHANNELS):
+def create_evaluation_dataset(image_paths, num_channels=DEFAULT_NUM_CHANNELS,
+                              img_height: int = IMG_HEIGHT):
     """创建与训练、推理一致的无裁剪 detection 图片数据集。"""
     return InferenceDataset(
         image_paths=image_paths,
-        img_height=IMG_HEIGHT,
+        img_height=img_height,
         num_channels=num_channels,
     )
 
@@ -117,9 +124,11 @@ def main():
     if skipped_empty_labels:
         print(f"已跳过 {skipped_empty_labels} 条空标签样本")
 
-    model, converter, num_channels = load_network()
+    model, converter, num_channels, img_height = load_network()
 
-    dataset = create_evaluation_dataset(image_paths, num_channels=num_channels)
+    dataset = create_evaluation_dataset(
+        image_paths, num_channels=num_channels, img_height=img_height
+    )
     loader = DataLoader(dataset, batch_size=BATCH_SIZE, shuffle=False,
                         num_workers=NUM_WORKERS, collate_fn=dynamic_padding_collate_fn)
 

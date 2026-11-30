@@ -42,6 +42,7 @@ PACKAGE_FILES = (
     "recognition/runtime/backends.py",
     "recognition/runtime/checkpoint.py",
     "recognition/runtime/cli.py",
+    "recognition/runtime/config.py",
     "recognition/runtime/converter.py",
     "recognition/runtime/dataset.py",
     "recognition/runtime/engine.py",

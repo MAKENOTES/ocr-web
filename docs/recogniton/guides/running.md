@@ -87,6 +87,9 @@ confusable、degraded、edge 共八份合成标注，各文件内的图片路径
   --img_height 32 \
   --img_width 256
 
+# --img_height 可省略：导出按权重是否含 cnn.block4 自动识别 32/48；
+# 显式值与权重结构不一致会直接报错，避免导出无法加载的图。
+
 .venv/bin/python recognition_inference.py \
   --model_path artifacts/recognition/<version>/model.onnx \
   --backend auto \
@@ -190,12 +193,14 @@ FP32；`--quantize_head` 是需另行评估的实验选项，不承诺必然提�
 
 ## 当前默认配置与评估边界
 
-训练高度 48、宽度上限 2700、RGB、batch 64、最多 680 轮、初始学习率 `3e-4`、
+输入高度 48（`recognition/config.py` 的 `IMG_HEIGHT`，可改为 32）、宽度上限 2700
+（同文件的 `IMG_WIDTH`）、RGB、batch 64、最多 680 轮、初始学习率 `3e-4`、
 数据加载子进程 4 个。训练集为 train 加八份合成标注；默认字符统计只覆盖其中 synthesis1/2，
 不等于完整训练统计。训练使用 AdamW、梯度裁剪 2、ReduceLROnPlateau；从第 1 轮验证。
 
-`evaluate_val.py` 默认读取 val、batch 64、4 个加载子进程。它不限制图片宽度；
-训练期验证经 `TextRecognitionDataset` 限宽 1800，超宽图片可能产生差异。
+`evaluate_val.py` 默认读取 val、batch 64、4 个加载子进程，并按 checkpoint 结构自动
+识别 32/48 高输入。它不限制图片宽度；训练期验证经 `TextRecognitionDataset` 限宽 2700，
+超宽图片可能产生差异。
 独立评估按 stem 映射标签，当前没有重复 stem 防护；空数据会在准确率计算时除零。
 错误报告只在有错误时写入，零错误运行不会清理上次报告。检查方法见[待办](../../code-doc-todolist.md)。
 

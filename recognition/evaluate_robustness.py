@@ -36,9 +36,14 @@ from recognition.components.augmentation import (
 )
 from recognition.components.preprocessing import border_fill_color
 from recognition.evaluate_val import levenshtein_distance
+from recognition.config import IMG_HEIGHT  # noqa: F401 - 兼容旧导入，评估高度默认值
 from recognition.models.model import CRNN
 from recognition.utils.annotation import split_annotation_fields
-from recognition.utils.checkpoint import extract_state_dict, infer_num_channels
+from recognition.utils.checkpoint import (
+    extract_state_dict,
+    infer_img_height,
+    infer_num_channels,
+)
 
 # 配置区域
 MODEL_PATH = "recognition/checkpoints/best_cer_0.004061_epoch_603.pth"  # 本次评估的 CRNN 权重，需与 KEYS_PATH 配套。
@@ -47,7 +52,7 @@ VAL_ANNOTATION = "recognition/data/val_annotation.txt"  # 本次评估的 Tab �
 SAMPLE_LIMIT = 2000  # 参与评估的样本数；0 表示使用全部样本。条件越多耗时越久，默认抽样。
 SAMPLE_SEED = 0  # 抽样种子；固定后同一份数据每次评估使用同一批样本，便于对比不同权重。
 
-IMG_HEIGHT = 48  # 输入固定高度，单位 px；必须与权重训练时的模型高度一致。
+# IMG_HEIGHT 是 weights 未记录高度时的默认值；正常按 checkpoint 结构自动匹配。
 DEFAULT_NUM_CHANNELS = 3  # 无法从首层权重推断通道时默认使用 RGB 三通道。
 BATCH_SIZE = 64  # 每批评估图片数，末批保留。
 NUM_WORKERS = 4  # 数据加载子进程数；0 表示主进程加载。
@@ -156,11 +161,11 @@ def _load_labels(annotation_path: str) -> tuple[list[str], dict[str, str]]:
     return image_paths, labels
 
 
-def _evaluate(model, converter, image_paths, labels, num_channels, device, perturb):
+def _evaluate(model, converter, image_paths, labels, num_channels, img_height, device, perturb):
     """返回给定扰动下的整串准确率（%）和平均 CER（%）。"""
     dataset = InferenceDataset(
         image_paths,
-        img_height=IMG_HEIGHT,
+        img_height=img_height,
         num_channels=num_channels,
         source_augment=perturb,
     )
@@ -194,16 +199,17 @@ def main():
     state_dict = extract_state_dict(checkpoint)
     converter = LabelConverter(KEYS_PATH)
     num_channels = infer_num_channels(state_dict, default=DEFAULT_NUM_CHANNELS)
+    img_height = infer_img_height(state_dict, default=IMG_HEIGHT)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = CRNN(
-        img_height=IMG_HEIGHT,
+        img_height=img_height,
         nc=num_channels,
         n_class=converter.num_classes,
     ).to(device)
     model.load_state_dict(state_dict)
     model.eval()
-    print(f"设备: {device} / 输入通道: {num_channels}")
+    print(f"设备: {device} / 输入通道: {num_channels} / 输入高度: {img_height} px")
 
     image_paths, labels = _load_labels(VAL_ANNOTATION)
     if SAMPLE_LIMIT > 0:
@@ -214,7 +220,7 @@ def main():
     results = []
     for name, perturb, kwargs in CONDITIONS:
         accuracy, cer = _evaluate(
-            model, converter, image_paths, labels, num_channels, device,
+            model, converter, image_paths, labels, num_channels, img_height, device,
             partial(perturb, **kwargs),
         )
         results.append((name, accuracy, cer))
@@ -243,7 +249,7 @@ def main():
         f"CER 上升 ≤ {MAX_CER_RISE:.1f} 百分点"
     )
 
-    _report_focus_image(model, converter, num_channels, device)
+    _report_focus_image(model, converter, num_channels, img_height, device)
 
     if failed:
         print("鲁棒性验收未通过。")
@@ -252,7 +258,7 @@ def main():
     return 0
 
 
-def _report_focus_image(model, converter, num_channels, device):
+def _report_focus_image(model, converter, num_channels, img_height, device):
     """在同一组条件下打印单张回归图的预测，便于人工核对。"""
     if not FOCUS_IMAGE:
         return
@@ -265,7 +271,7 @@ def _report_focus_image(model, converter, num_channels, device):
     for name, perturb, kwargs in CONDITIONS:
         dataset = InferenceDataset(
             [FOCUS_IMAGE],
-            img_height=IMG_HEIGHT,
+            img_height=img_height,
             num_channels=num_channels,
             source_augment=partial(perturb, **kwargs),
         )

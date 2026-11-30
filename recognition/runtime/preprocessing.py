@@ -13,10 +13,10 @@ import cv2
 import numpy as np
 from PIL import Image, ImageFile, ImageOps, ImageStat
 
+from .config import MIN_IMAGE_WIDTH  # noqa: F401 - 兼容旧导入，窄图画布宽度
+
 # 允许 Pillow 加载部分截断图片；这是进程级开关，不保证损坏图片完整可用。
 ImageFile.LOAD_TRUNCATED_IMAGES = True
-
-MIN_IMAGE_WIDTH = 72  # 缩放后窄图的背景画布宽度，单位 px；按 1.5 倍输入高度取整，显式 max_width 更小时以上限为准。
 
 # 去章时按平均正文列密度缩放的正文支持下限。细字和末行密度偏低，0.4 会把正常叠印
 # 误判为无正文支持，0.35 在保持"红字旁边没有黑字就不处理"的前提下放行这类样本。
@@ -278,15 +278,18 @@ def resize_detection_image(
     image: Image.Image,
     target_height: int,
     max_width: int | None = None,
-    min_width: int = MIN_IMAGE_WIDTH,
+    min_width: int | None = None,
 ) -> Image.Image:
     """固定高度缩放完整文字框，不裁剪正文。
-    优先保持宽高比；超过 max_width 时横向压缩。窄于 min_width 时居中补背景。"""
+    优先保持宽高比；超过 max_width 时横向压缩。窄于 min_width 时居中补背景；
+    min_width 未指定时按目标高度的 1.5 倍计算，使 32/48 高输入各自使用合适画布。"""
     width, height = image.size
     if width <= 0 or height <= 0:
         raise ValueError(f"非法图片尺寸: {image.size}")
     if target_height <= 0:
         raise ValueError(f"target_height 必须大于 0，当前为 {target_height}")
+    if min_width is None:
+        min_width = target_height * 3 // 2
 
     resized_width = max(1, int(round(width * target_height / height)))
     if max_width is not None:

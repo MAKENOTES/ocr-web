@@ -18,15 +18,28 @@ from recognition.components.converter import LabelConverter
 from recognition.components.dataset import (
     InferenceDataset, TextRecognitionDataset, dynamic_padding_collate_fn,
 )
+from recognition.config import IMG_HEIGHT
 from recognition_benchmark_cpu import evaluate_backend, select_indices
 from recognition_inference import OpenVINOBackend, normalize_output_to_tbc
 from recognition.utils.openvino import make_gru_length_safe
 
 
+def infer_onnx_img_height(onnx_model_path, default=IMG_HEIGHT):
+    """读取导出时写入的 img_height；旧 ONNX 没有元数据时使用默认值。"""
+    import onnx
+
+    model = onnx.load(onnx_model_path)
+    properties = {prop.key: prop.value for prop in model.metadata_props}
+    height = properties.get("img_height", "")
+    if height.isdigit():
+        return int(height)
+    return default
+
+
 class CRNNCalibrationDataset:
     """与部署完全相同的完整文字框预处理；默认不限宽，不压缩长文本。"""
 
-    def __init__(self, image_dir, img_height=48, max_width=None, num_channels=3,
+    def __init__(self, image_dir, img_height=IMG_HEIGHT, max_width=None, num_channels=3,
                  subset_size=300, seed=20260908):
         extensions = {'.jpg', '.jpeg', '.png', '.bmp', '.tif', '.tiff', '.webp'}
         paths = sorted(str(path) for path in Path(image_dir).rglob('*')
@@ -47,7 +60,7 @@ class CRNNCalibrationDataset:
         return images[0].numpy(), np.int64(widths[0])
 
 
-def create_calibration_dataloader(image_dir, img_height=48, max_width=None,
+def create_calibration_dataloader(image_dir, img_height=IMG_HEIGHT, max_width=None,
                                   subset_size=300, num_channels=3, seed=20260908):
     dataset = CRNNCalibrationDataset(image_dir, img_height, max_width, num_channels,
                                      subset_size, seed)
@@ -124,7 +137,7 @@ def make_validation_fn(converter):
 
 
 def quantize_via_openvino_ir(onnx_model_path, calibration_dir, output_dir,
-                             img_height=48, max_width=None, subset_size=300,
+                             img_height=None, max_width=None, subset_size=300,
                              accuracy_control=False, validation_dir=None,
                              max_drop=0.001, keys_path='recognition/keys.txt',
                              validation_annotation=None, validation_size=1000,
@@ -137,6 +150,8 @@ def quantize_via_openvino_ir(onnx_model_path, calibration_dir, output_dir,
         raise ValueError("--accuracy_control 必须提供 --validation_annotation 真实标注；图片目录无法计算 CER")
     if max_width is not None:
         raise ValueError("部署默认不限宽；校准不能单独设置 max_width，避免改变长文本形状")
+    if img_height is None:
+        img_height = infer_onnx_img_height(onnx_model_path)
     torch.set_num_threads(num_threads)
     model = make_gru_length_safe(ov.convert_model(onnx_model_path))
     channels = model_channels(model)
@@ -200,7 +215,7 @@ def quantize_via_openvino_ir(onnx_model_path, calibration_dir, output_dir,
 
 
 def quantize_onnx_directly(onnx_model_path, calibration_dir, output_dir,
-                           img_height=48, max_width=None, subset_size=300,
+                           img_height=None, max_width=None, subset_size=300,
                            seed=20260908, quantize_head=False):
     """可选 NNCF ONNX 路径，共享与 OpenVINO 相同的校准输入和排除策略。"""
     import nncf
@@ -209,6 +224,8 @@ def quantize_onnx_directly(onnx_model_path, calibration_dir, output_dir,
     from nncf.quantization.advanced_parameters import AdvancedQuantizationParameters, QuantizationParameters
     if max_width is not None:
         raise ValueError("校准必须与部署相同，不能单独限制 max_width")
+    if img_height is None:
+        img_height = infer_onnx_img_height(onnx_model_path)
     model = onnx.load(onnx_model_path)
     channels = model_channels(ov.convert_model(onnx_model_path))
     loader = create_calibration_dataloader(calibration_dir, img_height, None, subset_size, channels, seed)
@@ -240,7 +257,7 @@ def quantize_onnx_directly(onnx_model_path, calibration_dir, output_dir,
 
 
 def validate_and_benchmark(fp32_model_path, int8_model_path, calibration_dir,
-                            keys_path, img_height=48, max_width=None,
+                            keys_path, max_width=None,
                             validation_annotation=None, limit=1000, num_threads=4,
                             output_path=None):
     if not validation_annotation:
@@ -250,7 +267,8 @@ def validate_and_benchmark(fp32_model_path, int8_model_path, calibration_dir,
     reports, all_predictions = {}, {}
     for name, path in [('fp32', fp32_model_path), ('int8', int8_model_path)]:
         backend = OpenVINOBackend(path, num_threads)
-        dataset = TextRecognitionDataset(validation_annotation, img_height, None,
+        # 每个产物从自身元数据/输入形状确定高度，32 和 48 高模型共用同一套评测。
+        dataset = TextRecognitionDataset(validation_annotation, backend.img_height, None,
                                           backend.num_channels, is_train=False)
         metrics, predictions = evaluate_backend(backend, dataset, converter, limit=limit)
         reports[name] = metrics

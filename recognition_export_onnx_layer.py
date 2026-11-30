@@ -36,7 +36,13 @@ from recognition.models.model import CRNN
 from recognition.components.converter import LabelConverter
 from recognition.components.dataset import CNN_RIGHT_CONTEXT
 from recognition.components.preprocessing import MIN_IMAGE_WIDTH
-from recognition.utils.checkpoint import extract_state_dict, infer_num_channels, infer_num_layers
+from recognition.config import IMG_HEIGHT
+from recognition.utils.checkpoint import (
+    extract_state_dict,
+    infer_img_height,
+    infer_num_channels,
+    infer_num_layers,
+)
 
 
 class _OnnxLengthAwareGRU(torch.autograd.Function):
@@ -232,7 +238,7 @@ def _assert_gru_graph(graph, num_layers: int, stage: str) -> None:
 
 
 def export_onnx(model_path: str, output_path: str, keys_path: str,
-                img_height: int = 48, img_width: int = 256,
+                img_height: int | None = None, img_width: int = 256,
                 output_type: str = "log_probs", num_threads: int = 1):
     """
     将 PyTorch CRNN 模型导出为 ONNX 格式。
@@ -256,6 +262,14 @@ def export_onnx(model_path: str, output_path: str, keys_path: str,
     state_dict = extract_state_dict(checkpoint)
     num_channels = infer_num_channels(state_dict)
     num_layers = infer_num_layers(state_dict)
+    # 高度必须与权重结构一致：48 高权重含 block4，32 高权重不含。
+    checkpoint_height = infer_img_height(state_dict, default=IMG_HEIGHT)
+    if img_height is None:
+        img_height = checkpoint_height
+    elif img_height != checkpoint_height:
+        raise ValueError(
+            f"img_height={img_height} 与权重结构高度 {checkpoint_height} 不一致"
+        )
     model = CRNN(img_height=img_height, nc=num_channels, n_class=num_classes,
                  num_layers=num_layers)
     model.load_state_dict(state_dict)
@@ -263,6 +277,7 @@ def export_onnx(model_path: str, output_path: str, keys_path: str,
     model.to(device)
     print(f"    类别数: {num_classes}")
     print(f"    输入通道: {num_channels} ({'RGB' if num_channels == 3 else '灰度'})")
+    print(f"    输入高度: {img_height} px")
     print(f"    BiGRU 层数: {num_layers}")
 
     # 2. 包装模型
@@ -345,6 +360,7 @@ def export_onnx(model_path: str, output_path: str, keys_path: str,
     onnx.helper.set_model_props(graph_model, {
         "output_type": output_type, "output_layout": "TBC",
         "keys_sha256": keys_hash, "num_channels": str(num_channels),
+        "img_height": str(img_height),
         "cnn_right_context": str(CNN_RIGHT_CONTEXT),
         "num_layers": str(num_layers),
     })
@@ -461,7 +477,8 @@ if __name__ == "__main__":
     parser.add_argument("--output_path", default="best_recognition_layer.onnx",
                         help="默认不覆盖 recognition_export_onnx.py 的单层导出产物")
     parser.add_argument("--keys_path", default="recognition/keys.txt")
-    parser.add_argument("--img_height", type=int, default=48)
+    parser.add_argument("--img_height", type=int, default=None,
+                        help="输入高度；默认按权重结构自动识别 32/48")
     parser.add_argument("--img_width", type=int, default=256, help="trace 样例宽度，不限制部署宽度")
     parser.add_argument("--output_type", choices=["log_probs", "logits"], default="log_probs",
                         help="logits 适用于 greedy 解码；需要概率/CTC loss 时保留 log_probs")

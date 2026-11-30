@@ -26,6 +26,7 @@ RUNTIME_DIR = PROJECT_ROOT / "recognition" / "runtime"
 
 # 源文件 → runtime 文件名。新增推理依赖时在这里登记，并补全 RELATIVE_IMPORTS。
 GENERATED_FILES = {
+    "recognition/config.py": "config.py",
     "recognition/components/preprocessing.py": "preprocessing.py",
     "recognition/components/inference_data.py": "dataset.py",
     "recognition/components/converter.py": "converter.py",
@@ -36,6 +37,7 @@ GENERATED_FILES = {
 
 # 仓库模块 → runtime 相对模块；生成时按此表改写 import。
 RELATIVE_IMPORTS = {
+    "recognition.config": ".config",
     "recognition.components.preprocessing": ".preprocessing",
     "recognition.components.inference_data": ".dataset",
     "recognition.components.converter": ".converter",

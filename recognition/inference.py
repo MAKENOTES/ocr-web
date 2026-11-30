@@ -20,7 +20,12 @@ from recognition.components.converter import LabelConverter
 from recognition.models.model import CRNN
 # dataset: 复用训练侧的 PNG/RGB 预处理与动态 Padding
 from recognition.components.dataset import InferenceDataset, dynamic_padding_collate_fn
-from recognition.utils.checkpoint import extract_state_dict, infer_num_channels
+from recognition.config import IMG_HEIGHT  # noqa: F401 - 兼容旧导入，推理高度默认值
+from recognition.utils.checkpoint import (
+    extract_state_dict,
+    infer_img_height,
+    infer_num_channels,
+)
 
 # 配置区域 (常量)
 # 1. 核心路径
@@ -30,7 +35,7 @@ INPUT_PATH = os.path.join(project_root, "recognition/data/test_images")  # 待�
 OUTPUT_FILE = None  # 结果保存路径 (设为 None 则只打印)
 
 # 2. 模型参数
-IMG_HEIGHT = 48  # 固定高度，单位 px；必须与权重训练时的模型高度一致。
+# IMG_HEIGHT 是 weights 未记录高度时的默认值；正常按 checkpoint 结构自动匹配。
 DEFAULT_NUM_CHANNELS = 3  # 新训练使用 RGB；旧 checkpoint 会自动识别为 1 通道
 
 # 3. 推理参数
@@ -53,15 +58,16 @@ def load_network():
     # 1. 加载字典 (获取类别数)
     converter = LabelConverter(KEYS_PATH)
 
-    # 2. 先读取权重，并从第一层卷积自动判断灰度/RGB。
+    # 2. 先读取权重，并从结构自动判断输入高度和灰度/RGB。
     print(f"加载权重: {MODEL_PATH}")
     checkpoint = torch.load(MODEL_PATH, map_location=DEVICE)
     state_dict = extract_state_dict(checkpoint)
     num_channels = infer_num_channels(state_dict, default=DEFAULT_NUM_CHANNELS)
+    img_height = infer_img_height(state_dict, default=IMG_HEIGHT)
 
-    # 3. 初始化模型结构
+    # 3. 初始化模型结构；高度必须与权重一致，否则 block4 会缺失或多余。
     model = CRNN(
-        img_height=IMG_HEIGHT,
+        img_height=img_height,
         nc=num_channels,
         n_class=converter.num_classes
     ).to(DEVICE)
@@ -70,7 +76,8 @@ def load_network():
 
     model.eval()
     print(f"输入通道: {num_channels} ({'RGB' if num_channels == 3 else '灰度'})")
-    return model, converter, num_channels
+    print(f"输入高度: {img_height} px")
+    return model, converter, num_channels, img_height
 
 
 def main():
@@ -93,13 +100,13 @@ def main():
     print(f"发现 {len(image_paths)} 张待处理图片。")
 
     # 2. 加载模型与转换器
-    model, converter, num_channels = load_network()
+    model, converter, num_channels, img_height = load_network()
 
     # 3. 构建 DataLoader
     # 输入为完整 detection 框；共享局部去红章与缩放，不二次裁剪正文。
     dataset = InferenceDataset(
         image_paths=image_paths,
-        img_height=IMG_HEIGHT,
+        img_height=img_height,
         num_channels=num_channels,
     )
 

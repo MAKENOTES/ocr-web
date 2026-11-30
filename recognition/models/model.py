@@ -1,9 +1,10 @@
-"""固定高度 48 的 CRNN：Mobile 风格 CNN、双向 GRU 和 CTC 分类头。
+"""支持 32/48 高的 CRNN：Mobile 风格 CNN、双向 GRU 和 CTC 分类头。
 
-输入 [B,C,48,W]，输出 [T,B,类别数] 对数概率。GRU 层数由 num_layers 决定（默认 2），
-层间 dropout 只在多层时生效；训练、导出和推理必须使用与 checkpoint 相同的层数。
-传入真实 img_widths 时，BiGRU 跳过补边，输出尾部固定为 blank；
-参数结构与历史 ResNet/BiLSTM 权重不兼容。
+输入 [B,C,H,W]，H 由 ``recognition.config.IMG_HEIGHT`` 决定：32 高在 block3 后
+已下采样到 1 行，48 高多一个 block4。输出 [T,B,类别数] 对数概率。GRU 层数由
+num_layers 决定（默认 2），层间 dropout 只在多层时生效；训练、导出和推理必须
+使用与 checkpoint 相同的层数。传入真实 img_widths 时，BiGRU 跳过补边，输出尾部
+固定为 blank。参数结构与历史 ResNet/BiLSTM 权重不兼容。
 速度取决于字典、图片宽度、后端和硬件，不能由结构直接保证固定加速倍数。"""
 
 import torch
@@ -11,10 +12,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
-
-# 模型输入高度，单位 px。CNN 纵向下采样 6 次（stem、pool、block1~4）到 1 行；
-# 改高度时必须同步 preprocessing、训练/推理/导出配置和全部权重。
-IMG_HEIGHT = 48
+# 输入高度与支持取值集中维护；训练、导出和根目录兼容入口都从这里取默认值。
+from recognition.config import IMG_HEIGHT, SUPPORTED_IMG_HEIGHTS
 
 # GRU 结构默认值：训练按此处取值建模型，导出和推理按 checkpoint 的实际层数建模型。
 DEFAULT_NUM_LAYERS = 2  # 双向 GRU 层数
@@ -48,13 +47,20 @@ class DepthwiseSeparableConv(nn.Module):
 # 2. 轻量级 CNN 特征提取器
 
 class MobileFeatureExtractor(nn.Module):
-    """将 [B,nc,48,W] 转为 [B,output_channel,1,T]，默认输出通道为 256。
+    """将 [B,nc,H,W] 转为 [B,output_channel,1,T]，默认输出通道为 256。
 
-    stem 步长 2 后接步长 2 的池化，宽度 T=floor((W+1)/4)；
-    四个后续模块只继续缩小高度，依次为 6、3、2、1，不再缩小宽度。"""
+    stem 步长 2 后接步长 2 的池化，宽度 T=floor((W+1)/4)；之后每块只继续缩小
+    高度。48 高输入依次经过 block1~4，高度为 6、3、2、1；32 高输入经过 block1~3
+    已到 1 行，不再构建 block4。"""
 
-    def __init__(self, input_channel=1, output_channel=256):
+    def __init__(self, input_channel=1, output_channel=256, img_height=IMG_HEIGHT):
         super().__init__()
+        if img_height not in SUPPORTED_IMG_HEIGHTS:
+            raise ValueError(
+                f"MobileFeatureExtractor 输入高度仅支持 {SUPPORTED_IMG_HEIGHTS}，"
+                f"当前为 {img_height}"
+            )
+        self.img_height = img_height
 
         # 首层标准卷积将输入映射为 32 通道，同时缩小高宽。
         self.stem = nn.Sequential(
@@ -84,22 +90,26 @@ class MobileFeatureExtractor(nn.Module):
         )
 
         # Block 4: 48 高输入专属的最后一轮纵向下采样，H/2 -> 1，W 和通道不变。
-        # 32 高模型没有这一层，因此 48 高权重与历史权重不兼容。
-        self.block4 = nn.Sequential(
-            DepthwiseSeparableConv(output_channel, output_channel, stride=(2, 1), padding=1),
-            DepthwiseSeparableConv(output_channel, output_channel, stride=1, padding=1),
-        )
+        # 32 高输入在 block3 后已经是 1 行，没有这一层，因此两种权重的 state_dict
+        # 不同，不能互相加载。
+        self.block4 = None
+        if img_height == 48:
+            self.block4 = nn.Sequential(
+                DepthwiseSeparableConv(output_channel, output_channel, stride=(2, 1), padding=1),
+                DepthwiseSeparableConv(output_channel, output_channel, stride=1, padding=1),
+            )
 
         self.out_channels = output_channel
 
     def forward(self, x):
-        # x: [B, nc, 48, W]
-        x = self.stem(x)   # -> [B, 32, 24, W/2]
-        x = self.pool(x)   # -> [B, 32, 12, W/4]
-        x = self.block1(x)  # -> [B, 64,  6, W/4]
-        x = self.block2(x)  # -> [B,128,  3, W/4]
-        x = self.block3(x)  # -> [B,256,  2, W/4]
-        x = self.block4(x)  # -> [B,256,  1, W/4]
+        # x: [B, nc, H, W]
+        x = self.stem(x)   # -> [B, 32, H/2, W/2]
+        x = self.pool(x)   # -> [B, 32, H/4, W/4]
+        x = self.block1(x)  # -> [B, 64, H/8, W/4]
+        x = self.block2(x)  # -> [B,128, H/16, W/4]
+        x = self.block3(x)  # -> [B,256, 剩余高度, W/4]：48 高为 2 行，32 高为 1 行
+        if self.block4 is not None:
+            x = self.block4(x)  # -> [B,256, 1, W/4]；仅 48 高输入
         return x
 
 
@@ -107,20 +117,25 @@ class MobileFeatureExtractor(nn.Module):
 
 class CRNN(nn.Module):
     """Mobile 风格 CNN 与双向 GRU；nh 是每方向隐藏维度，默认 256。
-    num_layers 是 GRU 层数，默认 2 层并启用层间 dropout；只有与 checkpoint
-    的层数一致才能加载、导出或推理。调用 forward 时传入 img_widths
-    才启用长度感知与尾部 blank 掩码。"""
+    img_height 决定 CNN 是否构建 block4，只支持 32 或 48；num_layers 是 GRU
+    层数，默认 2 层并启用层间 dropout。只有与 checkpoint 的高度、层数和通道
+    一致才能加载、导出或推理。调用 forward 时传入 img_widths 才启用长度感知
+    与尾部 blank 掩码。"""
 
     def __init__(self, img_height, nc, n_class, nh=256, num_layers=DEFAULT_NUM_LAYERS):
         super(CRNN, self).__init__()
-        assert img_height == IMG_HEIGHT, f"CRNN 输入高度必须固定为 {IMG_HEIGHT}"
+        if img_height not in SUPPORTED_IMG_HEIGHTS:
+            raise ValueError(
+                f"CRNN 输入高度仅支持 {SUPPORTED_IMG_HEIGHTS}，当前为 {img_height}"
+            )
         assert num_layers >= 1, "CRNN 的 GRU 层数至少为 1"
 
         # CNN 特征维度
         cnn_out_channels = 256
 
+        self.img_height = img_height
         self.cnn = MobileFeatureExtractor(
-            input_channel=nc, output_channel=cnn_out_channels
+            input_channel=nc, output_channel=cnn_out_channels, img_height=img_height
         )
 
         # CNN → RNN Dropout
@@ -152,7 +167,7 @@ class CRNN(nn.Module):
         对应 MobileFeatureExtractor 的下采样路径：
           stem (Conv k=3, s=2, p=1)  ->  floor((W + 2*1 - 3) / 2) + 1
           pool (MaxPool k=2, s=2)    ->  floor((W_stem - 2) / 2) + 1
-          block1~4 宽度 stride=1，不改变宽度
+          block1~4 宽度 stride=1，不改变宽度（32 高输入只有 block1~3）
         """
         # stem: Conv2d(k=3, s=2, p=1)
         w = (pixel_width + 2 * 1 - 3) // 2 + 1
@@ -171,7 +186,7 @@ class CRNN(nn.Module):
     def forward(self, input, img_widths=None):
         """
         Args:
-            input: [B, C, 48, W] 图像张量（含 padding）
+            input: [B, C, H, W] 图像张量（含 padding），H 为 32 或 48
             img_widths: [B] 每张图片 padding 前的真实像素宽度（可选）
         Returns:
             output: [SeqLen, B, NumClasses] log_softmax 后的输出

@@ -6,7 +6,7 @@
 
 Recognition 接收 detection 输出的单个文字框，输出 Unicode 文本。支持彩色/深浅背景、PNG 和动态宽度处理。
 
-当前基线为 MobileNet 风格 CNN + 2 层双向 GRU（`CRNN(num_layers=2)`，层间 dropout 0.15） + CTC head，输入高度固定为 48，宽度通常按比例缩放并在 batch 内动态 padding；超过调用方宽度上限时会横向压缩。
+当前基线为 MobileNet 风格 CNN + 2 层双向 GRU（`CRNN(num_layers=2)`，层间 dropout 0.15） + CTC head。输入高度由 `recognition/config.py` 的 `IMG_HEIGHT` 统一配置，当前支持 48（含 block4）和 32（无 block4）两种结构；宽度通常按比例缩放并在 batch 内动态 padding，超过调用方宽度上限时会横向压缩。推理按 checkpoint 是否含 `cnn.block4` 自动匹配高度，不需要另改配置。
 操作见[包入口](../../recognition/README.md)、[运行说明](guides/running.md)和[数据工具](guides/data-tools.md)，术语见[术语表](../terminology.md)。
 
 ## 数据与预处理
@@ -20,9 +20,9 @@ flowchart TD
     RGB --> SEAL[按局部叠印关系去红章 / 保护同行红字]
     SEAL --> GEO{训练集?}
     GEO -->|是| SG[源分辨率几何扰动: 补边/缩放/横向拉伸/扩边旋转]
-    GEO -->|否| RESIZE[完整框缩放至高32并按调用方限宽]
+    GEO -->|否| RESIZE[完整框缩放到目标高度 32/48 并按调用方限宽]
     SG --> RESIZE
-    RESIZE --> MINW[窄图按边缘背景色补到宽48]
+    RESIZE --> MINW[窄图按边缘背景色补到 1.5 倍高度宽]
     MINW --> AUG{训练集?}
     AUG -->|是| TA[颜色/极性/模糊/轻噪声]
     AUG -->|否| NORM[通道适配与归一化]
@@ -35,12 +35,13 @@ flowchart TD
 相关实现：
 
 - `../../recognition/train.py`：训练循环、验证调度和检查点保存；
-- `../../recognition/training_data.py`：训练/验证标注配置、输入尺寸、批处理参数和 DataLoader 构建；
+- `../../recognition/config.py`：输入高度、宽度上限、窄图补边和 CNN 右侧保护区的唯一配置来源；
+- `../../recognition/training_data.py`：训练/验证标注配置、批处理参数和 DataLoader 构建；
 - `../../recognition/components/preprocessing.py`：图片路径校验、PNG 透明通道合成、局部去章与定高缩放；
 - `../../recognition/components/inference_data.py`：推理数据集、验证/推理张量化和动态 padding；
 - `../../recognition/components/dataset.py`：训练标注数据集、桶采样和 DataLoader，复用 inference_data 的补边；
 - `../../recognition/components/augmentation.py`：源分辨率几何增强、缩放后光度增强、背景色估计和墨迹外接框；
-- `../../recognition/utils/checkpoint.py`：checkpoint 解包以及旧灰度/新 RGB 模型通道识别；
+- `../../recognition/utils/checkpoint.py`：checkpoint 解包、输入高度/通道/BiGRU 层数识别；
 - `../../recognition/components/converter.py`：字典编码和显式 TBC/BTC 的 CTC greedy decode；
 - `../../recognition/models/model.py`：Mobile CNN + 多层 BiGRU 模型定义。
 
@@ -155,15 +156,16 @@ flowchart TD
 Pillow 全局允许截断图片加载；采样器预扫描失败暂记宽高比 1，实际加载失败仍报具体路径。
 
 训练按原图宽高比排序组 batch，再打乱 batch 顺序；不是先完成增强再分桶。
-缩放宽度为 `round(原宽 × 32 / 原高)`，训练和训练期验证上限是 `IMG_WIDTH=1800`，
-超过上限直接横向压缩至上限。窄图居中补背景到 48 像素，补后的宽度计入 `img_widths`。
+缩放宽度为 `round(原宽 × IMG_HEIGHT / 原高)`，训练和训练期验证上限是
+`recognition/config.py` 的 `IMG_WIDTH`（当前 2700），超过上限直接横向压缩至上限。
+窄图居中补背景到 1.5 倍输入高度（48 高为 72 px），补后的宽度计入 `img_widths`。
 包内独立评估和推理默认不设宽度上限，见[运行边界](guides/running.md#当前默认配置与评估边界)。
 
 ## 模型与张量契约
 
 ```mermaid
 flowchart LR
-    X[图像 B,C,32,W] --> CNN[MobileFeatureExtractor]
+    X[图像 B,C,H,W] --> CNN[MobileFeatureExtractor]
     CNN --> F[特征 B,256,1,T]
     F --> T[转为 T,B,256]
     W[img_widths B] --> LEN[真实序列长度]
@@ -179,7 +181,7 @@ flowchart LR
 
 稳定契约：
 
-- 输入图像：`float32 [B, C, 48, W]`，归一化到以 0.5 为 mean/std 的空间；
+- 输入图像：`float32 [B, C, H, W]`，H 为 32 或 48，归一化到以 0.5 为 mean/std 的空间；
 - `img_widths`：`int32/int64 [B]`，表示不含右侧背景保护区和 batch padding 的真实图片宽度；
 - 输出：`float32 [T, B, num_classes]`，简称 TBC；
 - 类别：0=`blank`，1=`UNK`，2 起来自 `keys.txt`；
