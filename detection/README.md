@@ -270,6 +270,11 @@ Epoch 560 / 动态 896 / 0.70；历史评估中 566/768/0.88 在验证集上拆�
 验证集上按合并后的整行真值评估，F1 为 0.9884（未合并的词级为 0.9900）；需要
 词/短语裁片时把 `MERGE_SAME_ROW` 设为 `False`。
 
+命令行入口默认按框高向外扩边：左右各 `EXPAND_RATIO_W`（当前 0.10）、上下各
+`EXPAND_RATIO_H`（当前 0.20），用于给识别裁片留白；扩边量以框高为基准，并裁剪
+到原图边界。设为 0 即关闭，扩边只影响该入口的标签、裁片和预览，评估、部署报告
+和 ONNX 入口仍输出原始框。
+
 导出默认 `DYNAMIC_SPATIAL=True`、`INPUT_SIZE=896`；MobileNetV3 检查点输出动态高宽到
 `best_detection_m_dynamic.onnx`，并校验 batch 1/2 及不同高宽。历史 ResNet18 的动态模型
 `best_detection_dynamic.onnx` 和固定 768 模型 `best_detection.onnx` 保留原名，供旧报告对照；

@@ -558,6 +558,7 @@ def test_inference_main_uses_constants(tmp_path, monkeypatch):
         "MODEL_PATH": model_path, "IMAGE_PATH": source, "OUTPUT_DIR": output,
         "CROP_DIR": tmp_path / "crops", "DEVICE": "cpu",
         "SCORE_THRESHOLD": .6, "NMS_IOU_THRESHOLD": .2, "SAVE_CROPS": True,
+        "EXPAND_RATIO_W": .1, "EXPAND_RATIO_H": .2,
     }.items():
         monkeypatch.setattr(inference, name, value)
 
@@ -577,9 +578,11 @@ def test_inference_main_uses_constants(tmp_path, monkeypatch):
     dataset = OCRDataset(output / "images", output / "labels")
     assert dataset.label_paths == [output / "labels" / "gt_page.txt"]
     boxes, ignored = read_boxes(dataset.label_paths[0], (40, 30))
-    assert boxes.tolist() == [[2.25, 3, 20, 15]] and not ignored.any()
+    # 框高 12：左右各扩 1.2、上下各扩 2.4，坐标保留在原图内。
+    assert np.allclose(boxes, [[1.05, .6, 21.2, 17.4]], atol=1e-5) and not ignored.any()
     with Image.open(tmp_path / "crops" / "page-00001.png") as crop:
-        assert crop.size == (18, 12)
+        # 裁片按 floor/ceil 取整后为 21×18。
+        assert crop.size == (21, 18)
 
 
 def test_inference_rejects_empty_directory_and_duplicate_stems(tmp_path, monkeypatch):

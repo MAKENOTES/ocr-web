@@ -18,9 +18,9 @@ from detection.runtime.cli import main as _cli_main
 MODEL_PATH = Path("best_detection_m_dynamic.onnx")  # 已导出的 MobileNetV3 动态统一检测 ONNX；本入口只接受 .onnx。
 BACKEND = "openvino"  # auto 固定使用 ONNX Runtime；openvino 需显式选择。
 WARMUP_RUNS = 3  # 正式计时前的模型前向预热次数，0 表示关闭。
-EXPAND_BOX = False  # 启用时扩展最终框；默认关闭，避免表格相邻单元格混入裁片。
+EXPAND_BOX = True  # 启用时扩展最终框；默认关闭，避免表格相邻单元格混入裁片。
 EXPAND_RATIO_W = 0.10  # 左右各扩展框高的比例，仅 EXPAND_BOX 启用时使用。
-EXPAND_RATIO_H = 0.10  # 上下各扩展框高的比例，仅 EXPAND_BOX 启用时使用。
+EXPAND_RATIO_H = 0.20  # 上下各扩展框高的比例，仅 EXPAND_BOX 启用时使用。
 IMAGE_PATH = Path("detection/data/test_images/1")  # 输入图片或目录，不直接读取 PDF。
 OUTPUT_DIR = Path("detection/data/test_results/onnx/1")  # 画框图与标签目录，重复运行覆盖同名结果。
 SCORE_THRESHOLD = 0.7  # 文字置信度阈值，范围 (0, 1)。

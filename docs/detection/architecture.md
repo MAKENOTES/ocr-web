@@ -153,6 +153,11 @@ ONNX 元数据共用 `detection/utils/config.py` 的校验。旧检查点和 ONN
 错位元素。该合并只影响该入口的标签、裁片和预览，`DocumentDetector.predict`、
 评估、部署报告和 ONNX 入口仍输出词/短语粒度，两种粒度的指标不能直接比较。
 
+同一入口随后按框高向外扩边：左右各 `EXPAND_RATIO_W`（当前 0.10）、上下各
+`EXPAND_RATIO_H`（当前 0.20），扩边量以框高为基准并裁剪到原图边界，用于给
+识别裁片留白；两项设为 0 即关闭。扩边同样只影响该入口的标签、裁片和预览，
+评估、部署报告和 ONNX 入口仍输出原始框。
+
 `DocumentDetector` 只加载 PyTorch `.pth` 检查点，默认按宽高比选择动态尺寸
 （长边上限 896），并把短边补到长边的一半；`DYNAMIC_INPUT=False` 时回退到
 `INPUT_SIZE` 方形画布。ONNX/OpenVINO
